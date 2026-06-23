@@ -1,0 +1,28 @@
+{
+  "name": "music-engine",
+  "version": "0.1.0",
+  "description": "A zero-dependency chiptune engine that renders 8-bit, music-box, and orchestral arrangements of classical music to WAV.",
+  "type": "module",
+  "bin": {
+    "music-engine": "bin/render.mjs"
+  },
+  "scripts": {
+    "render": "node bin/render.mjs",
+    "play": "node player/serve.mjs"
+  },
+  "keywords": [
+    "chiptune",
+    "8-bit",
+    "synthesizer",
+    "music",
+    "wav",
+    "procedural-audio",
+    "web-audio",
+    "classical"
+  ],
+  "author": "serhat <confxsd@gmail.com>",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

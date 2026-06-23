@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Waltz No. 2 — chiptune player</title>
+  <style>
+    :root { --bg:#0e0d15; --panel:#17151f; --line:#2a2738; --txt:#e8e6f0; --dim:#9a96ad; --accent:#c9a8ff; }
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body { background:var(--bg); color:var(--txt); font:14px/1.5 ui-monospace,Menlo,monospace;
+      min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+    .card { width:min(560px,100%); background:var(--panel); border:1px solid var(--line);
+      border-radius:14px; padding:26px 28px; box-shadow:0 24px 60px rgba(0,0,0,.5); }
+    h1 { font-size:17px; font-weight:600; letter-spacing:.2px; }
+    h1 small { color:var(--dim); font-weight:400; display:block; font-size:12px; margin-top:3px; }
+    .row { display:flex; align-items:center; gap:14px; margin-top:18px; }
+    .row label { width:96px; color:var(--dim); font-size:12px; flex:none; }
+    input[type=range] { flex:1; accent-color:var(--accent); }
+    .val { width:64px; text-align:right; color:var(--accent); font-variant-numeric:tabular-nums; }
+    .styles { display:flex; gap:8px; margin-top:8px; }
+    .styles button { flex:1; padding:10px; background:#100f18; color:var(--txt); border:1px solid var(--line);
+      border-radius:9px; cursor:pointer; font:inherit; transition:.12s; }
+    .styles button:hover { border-color:var(--accent); }
+    .styles button.on { background:var(--accent); color:#160f22; border-color:var(--accent); font-weight:600; }
+    .transport { display:flex; gap:10px; margin-top:24px; }
+    .transport button { flex:1; padding:13px; border-radius:10px; border:1px solid var(--line);
+      background:#100f18; color:var(--txt); cursor:pointer; font:inherit; font-weight:600; transition:.12s; }
+    #play.on { background:var(--accent); color:#160f22; border-color:var(--accent); }
+    .transport button:hover { border-color:var(--accent); }
+    .meta { margin-top:16px; color:var(--dim); font-size:11.5px; min-height:16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Chiptune player <small>classics, 8-bit · live config · same engine that bounces the .wav</small></h1>
+
+    <div class="styles" id="scores"></div>
+    <div class="styles" id="styles" style="margin-top:10px"></div>
+
+    <div class="row"><label>tempo</label><input id="bpm" type="range" min="90" max="210" step="1"><span class="val" id="bpmv"></span></div>
+    <div class="row"><label>tone (LP)</label><input id="lp" type="range" min="3000" max="18000" step="250"><span class="val" id="lpv"></span></div>
+    <div class="row"><label>reverb</label><input id="rev" type="range" min="0" max="0.5" step="0.01"><span class="val" id="revv"></span></div>
+    <div class="row"><label>volume</label><input id="gain" type="range" min="0.3" max="1.2" step="0.02"><span class="val" id="gainv"></span></div>
+
+    <div class="transport">
+      <button id="play">▶ play</button>
+      <button id="dl">⬇ download .wav</button>
+    </div>
+    <div class="meta" id="meta"></div>
+  </div>
+
+  <script type="module">
+    import { scores } from "/src/scores/index.mjs";
+    import { styles } from "/src/styles/index.mjs";
+    import { renderSong, encodeWav } from "/src/index.mjs";
+
+    const $ = (id) => document.getElementById(id);
+    let ctx, source, buffer, playing = false;
+    let current = "musicbox";      // style
+    let score = Object.keys(scores)[0]; // piece
+    const overrides = {}; // { bpm, lowpass, reverbMix, gain }
+
+    // piece buttons
+    const scoreBox = $("scores");
+    for (const name of Object.keys(scores)) {
+      const b = document.createElement("button");
+      b.textContent = scores[name].label || name;
+      b.dataset.name = name;
+      b.onclick = () => { score = name; syncScoreButtons(); resetOverrides(); rerender(true); };
+      scoreBox.appendChild(b);
+    }
+    const syncScoreButtons = () =>
+      [...scoreBox.children].forEach((b) => b.classList.toggle("on", b.dataset.name === score));
+
+    // style buttons
+    const styleBox = $("styles");
+    for (const name of Object.keys(styles)) {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.onclick = () => { current = name; syncStyleButtons(); resetOverrides(); rerender(true); };
+      b.dataset.name = name;
+      styleBox.appendChild(b);
+    }
+    const syncStyleButtons = () =>
+      [...styleBox.children].forEach((b) => b.classList.toggle("on", b.dataset.name === current));
+
+    function resetOverrides() {
+      const s = scores[score].build({ style: current }); // defaults come from the built song
+      overrides.bpm = s.bpm;
+      overrides.lowpass = s.master.lowpass;
+      overrides.reverbMix = s.master.reverb.mix;
+      overrides.gain = s.master.gain;
+      $("bpm").value = overrides.bpm; $("bpmv").textContent = overrides.bpm + " bpm";
+      $("lp").value = overrides.lowpass; $("lpv").textContent = (overrides.lowpass/1000).toFixed(1) + "k";
+      $("rev").value = overrides.reverbMix; $("revv").textContent = Math.round(overrides.reverbMix*100) + "%";
+      $("gain").value = overrides.gain; $("gainv").textContent = overrides.gain.toFixed(2);
+    }
+
+    function buildSong() {
+      const song = scores[score].build({ style: current, bpm: +overrides.bpm });
+      song.master = { ...song.master, lowpass: +overrides.lowpass, gain: +overrides.gain,
+        reverb: { ...song.master.reverb, mix: +overrides.reverbMix } };
+      return song;
+    }
+
+    function renderBuffer() {
+      const song = buildSong();
+      const { channels, sampleRate, durationSec } = renderSong(song);
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = ctx.createBuffer(2, channels[0].length, sampleRate);
+      buf.copyToChannel(Float32Array.from(channels[0]), 0);
+      buf.copyToChannel(Float32Array.from(channels[1]), 1);
+      $("meta").textContent = `${scores[score].label} · ${current} · ${durationSec.toFixed(1)}s loop · ${song.tracks.length} voices`;
+      return buf;
+    }
+
+    function startPlayback() {
+      buffer = renderBuffer();
+      if (source) { try { source.stop(); } catch {} }
+      source = ctx.createBufferSource();
+      source.buffer = buffer; source.loop = true;
+      source.connect(ctx.destination); source.start();
+    }
+
+    let timer;
+    function rerender(immediate) {
+      clearTimeout(timer);
+      const go = () => { if (playing) startPlayback(); };
+      immediate ? go() : (timer = setTimeout(go, 160)); // debounce slider drags
+    }
+
+    $("play").onclick = async () => {
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+      playing = !playing;
+      $("play").classList.toggle("on", playing);
+      $("play").textContent = playing ? "◼ stop" : "▶ play";
+      if (playing) startPlayback();
+      else if (source) { try { source.stop(); } catch {} }
+    };
+
+    $("dl").onclick = () => {
+      const song = buildSong();
+      const { channels, sampleRate } = renderSong(song);
+      const wav = encodeWav(channels, sampleRate);
+      const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = `${score}-${current}.wav`; a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    const bind = (id, key, fmt) => $(id).addEventListener("input", (e) => {
+      overrides[key] = e.target.value; $(id + "v").textContent = fmt(e.target.value); rerender(false);
+    });
+    bind("bpm", "bpm", (v) => v + " bpm");
+    bind("lp", "lowpass", (v) => (v/1000).toFixed(1) + "k");
+    bind("rev", "reverbMix", (v) => Math.round(v*100) + "%");
+    bind("gain", "gain", (v) => Number(v).toFixed(2));
+
+    syncStyleButtons();
+    resetOverrides();
+    $("meta").textContent = "press play — audio renders on the fly";
+  </script>
+</body>
+</html>
